@@ -4,11 +4,13 @@
 Usage:
   python3 post.py check                     # verify the access key, list Page + IG account
   python3 post.py <week.json> <slot>        # publish every post in that slot (e.g. tue-2100)
+  python3 post.py due <schedule.json>       # publish posts due now (run at each posting time)
 
 Auth: reads META_USER_TOKEN from the environment if set; otherwise relies on a
 network secret that adds the token for graph.facebook.com. The token is never printed.
 """
 import json, os, sys, time, urllib.parse, urllib.request, urllib.error
+from datetime import datetime, timezone
 
 G = "https://graph.facebook.com/v21.0/"
 PAGE_ID = "1525780683945519"
@@ -113,11 +115,23 @@ def main():
         ig = pg.get("instagram_business_account") or {}
         print(f"OK: Page '{pg['name']}' ({pg['id']}), Instagram @{ig.get('username')} ({ig.get('id')}), page key present: {bool(pg.get('access_token'))}")
         return
-    week, slot = sys.argv[1], sys.argv[2]
-    posts = json.load(open(week)) if os.path.exists(week) else json.loads(urllib.request.urlopen(week).read())
-    todo = [p for p in posts if p["slot"] == slot]
-    if not todo:
-        raise SystemExit("no posts for slot " + slot)
+    if sys.argv[1] == "due":
+        # post everything whose time is between 100 minutes ago and 10 minutes from now
+        src = sys.argv[2]
+        posts = json.load(open(src)) if os.path.exists(src) else json.loads(urllib.request.urlopen(src).read())
+        now = datetime.now(timezone.utc)
+        todo = [p for p in posts
+                if -10 * 60 <= (now - datetime.fromisoformat(p["at"])).total_seconds() <= 100 * 60]
+        slot = "due"
+        if not todo:
+            print(f"Nothing due at {now.isoformat(timespec='minutes')} UTC.")
+            return
+    else:
+        week, slot = sys.argv[1], sys.argv[2]
+        posts = json.load(open(week)) if os.path.exists(week) else json.loads(urllib.request.urlopen(week).read())
+        todo = [p for p in posts if p["slot"] == slot]
+        if not todo:
+            raise SystemExit("no posts for slot " + slot)
     pg = page_info()
     ig = (pg.get("instagram_business_account") or {}).get("id")
     ok = True
@@ -126,7 +140,7 @@ def main():
             res = post_fb(p, pg["access_token"]) if p["platform"] == "fb" else post_ig(p, ig)
         except SystemExit as e:
             ok, res = False, f"FAILED: {e}"
-        print(f"{slot} {p['platform']} {p['type']}: {res}")
+        print(f"{p['slot']} {p['platform']} {p['type']}: {res}")
     sys.exit(0 if ok else 1)
 
 
